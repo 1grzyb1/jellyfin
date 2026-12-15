@@ -172,6 +172,116 @@ public class TorrentSearchController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult Capabilities() => new OkObjectResult(new { canDownload = CanManageDownloads() });
 
+    /// <summary>
+    /// Gets whether the Claude agent on the server machine is running (agent-runner polls torrent-app).
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <response code="200">{ online, lastSeen }.</response>
+    /// <returns>The agent state.</returns>
+    [HttpGet("Agent/Status")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult> AgentStatus(CancellationToken cancellationToken)
+        => Relay(await Send(HttpMethod.Get, "api/agent/status", null, cancellationToken).ConfigureAwait(false));
+
+    /// <summary>
+    /// Lists the agent jobs, newest first.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <response code="200">Jobs.</response>
+    /// <returns>The jobs as returned by the agent.</returns>
+    [HttpGet("Agent/Jobs")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult> AgentJobs(CancellationToken cancellationToken)
+        => Relay(await Send(HttpMethod.Get, "api/agent/jobs", null, cancellationToken).ConfigureAwait(false));
+
+    /// <summary>
+    /// Asks the Claude agent to find a film or series; it proposes torrents for the user to confirm.
+    /// </summary>
+    /// <param name="query">The title, as the user typed it.</param>
+    /// <param name="kind">Optional. "movie" or "series"; when omitted the agent decides per proposal.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <response code="200">The new job.</response>
+    /// <response code="403">Only administrators may download.</response>
+    /// <returns>The new job.</returns>
+    [HttpPost("Agent/Jobs")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult> AgentCreate([FromQuery, Required] string query, [FromQuery] string? kind, CancellationToken cancellationToken)
+    {
+        if (!CanManageDownloads())
+        {
+            return Error(StatusCodes.Status403Forbidden, "Pobieranie jest dostępne tylko dla administratorów.");
+        }
+
+        var body = JsonContent.Create(new { query, kind = Array.IndexOf(_kinds, kind) >= 0 ? kind : null });
+        return Relay(await Send(HttpMethod.Post, "api/agent/jobs", body, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Confirms one of the torrents the agent proposed; the agent then downloads it with subtitles.
+    /// </summary>
+    /// <param name="id">The job id.</param>
+    /// <param name="candidateId">The id of the chosen candidate.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <response code="200">The updated job.</response>
+    /// <response code="403">Only administrators may download.</response>
+    /// <returns>The updated job.</returns>
+    [HttpPost("Agent/Jobs/{id}/Confirm")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult> AgentConfirm([FromRoute, Required] string id, [FromQuery, Required] string candidateId, CancellationToken cancellationToken)
+    {
+        if (!CanManageDownloads())
+        {
+            return Error(StatusCodes.Status403Forbidden, "Pobieranie jest dostępne tylko dla administratorów.");
+        }
+
+        var body = JsonContent.Create(new { candidateId });
+        return Relay(await Send(HttpMethod.Post, "api/agent/jobs/" + Uri.EscapeDataString(id) + "/confirm", body, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Cancels an agent job (and its download, if it is still running).
+    /// </summary>
+    /// <param name="id">The job id.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <response code="200">The updated job.</response>
+    /// <response code="403">Only administrators may cancel.</response>
+    /// <returns>The updated job.</returns>
+    [HttpPost("Agent/Jobs/{id}/Cancel")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult> AgentCancel([FromRoute, Required] string id, CancellationToken cancellationToken)
+    {
+        if (!CanManageDownloads())
+        {
+            return Error(StatusCodes.Status403Forbidden, "Anulowanie jest dostępne tylko dla administratorów.");
+        }
+
+        return Relay(await Send(HttpMethod.Post, "api/agent/jobs/" + Uri.EscapeDataString(id) + "/cancel", null, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Removes a finished agent job from the list.
+    /// </summary>
+    /// <param name="id">The job id.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <response code="200">Removed.</response>
+    /// <response code="403">Only administrators may manage downloads.</response>
+    /// <returns>The agent's answer.</returns>
+    [HttpPost("Agent/Jobs/{id}/Dismiss")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult> AgentDismiss([FromRoute, Required] string id, CancellationToken cancellationToken)
+    {
+        if (!CanManageDownloads())
+        {
+            return Error(StatusCodes.Status403Forbidden, "Usuwanie zadań jest dostępne tylko dla administratorów.");
+        }
+
+        return Relay(await Send(HttpMethod.Post, "api/agent/jobs/" + Uri.EscapeDataString(id) + "/dismiss", null, cancellationToken).ConfigureAwait(false));
+    }
+
     private static string KindQuery(string? kind)
         => Array.IndexOf(_kinds, kind) >= 0 ? "&kind=" + kind : string.Empty;
 
